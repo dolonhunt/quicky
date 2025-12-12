@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Notes & Tasks</title>
+
+  <!-- Manifest + PWA goodies -->
+  <link rel="manifest" href="data:application/manifest+json,{
+    \"name\":\"Notes & Tasks\",
+    \"short_name\":\"Notes\",
+    \"start_url\":\".\",
+    \"display\":\"standalone\",
+    \"background_color\":\"#0d1117\",
+    \"theme_color\":\"#238636\",
+    \"icons\":[{\"src\":\"https://cdn.jsdelivr.net/gh/icons8/flat-color-icons@master/svg/note_96px.png\",\"sizes\":\"96x96\",\"type\":\"image/png\"}]
+  }" />
+  <meta name="theme-color" content="#238636">
+
+  <!-- Tailwind CDN – tiny, mobile-first, brutal -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: { extend: { colors: { primary: '#238636' } } }
+    }
+  </script>
+
+  <!-- Firebase 10 -->
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+
+  <style>
+    body { -webkit-tap-highlight-color: transparent; }
+    .swipe-delete { transition: transform 0.3s; }
+    .swipe-delete.swiping { transform: translateX(-80px); }
+    .delete-btn { @apply absolute right-0 inset-y-0 w-20 bg-red-600 flex items-center justify-center text-white font-bold; }
+  </style>
+</head>
+
+<body class="bg-gray-900 text-gray-100 min-h-screen">
+
+  <!-- Top Bar -->
+  <div class="fixed top-0 left-0 right-0 z-50 bg-gray-800 border-b border-gray-700 px-4 py-3 flex justify-between items-center">
+    <h1 class="text-xl font-bold text-green-500">Notes & Tasks</h1>
+    <button id="logout-btn" class="hidden text-sm bg-red-600 px-4 py-2 rounded-lg">Logout</button>
+  </div>
+
+  <!-- Login Screen -->
+  <div id="login-screen" class="flex flex-col items-center justify-center min-h-screen px-6">
+    <div class="text-center mb-12">
+      <h1 class="text-5xl font-black mb-4">Welcome</h1>
+      <p class="text-gray-400">Real-time notes & tasks that actually sync</p>
+    </div>
+    <button id="google-login" class="w-full max-w-xs bg-white text-black font-bold py-4 rounded-2xl shadow-2xl flex items-center justify-center gap-4 text-lg">
+      <img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/google/google-original.svg" class="w-8 h-8"/>
+      Continue with Google
+    </button>
+  </div>
+
+  <!-- Main App (Personal View) -->
+  <div id="personal-view" class="hidden pt-16 pb-24 px-4 max-w-2xl mx-auto">
+
+    <!-- Personal Section -->
+    <section class="mb-10">
+      <h2 class="text-2xl font-bold mb-4 flex items-center gap-2">
+        Personal
+      </h2>
+
+      <!-- Quick Note Input -->
+      <div class="flex gap-2 mb-6">
+        <input id="note-input" type="text" placeholder="Quick note..." class="flex-1 bg-gray-800 rounded-xl px-5 py-4 focus:outline-none focus:ring-2 focus:ring-green-500"/>
+        <button id="add-note-btn" class="bg-green-600 hover:bg-green-500 text-white rounded-xl w-14 h-14 flex items-center justify-center text-2xl shadow-lg">+</button>
+      </div>
+
+      <!-- Notes List -->
+      <div id="notes-list" class="space-y-3"></div>
+
+      <!-- Task Input -->
+      <div class="mt-8 flex flex-col gap-3">
+        <input id="task-input" type="text" placeholder="New task..." class="bg-gray-800 rounded-xl px-5 py-4 focus:outline-none focus:ring-2 focus:ring-green-500"/>
+        <input id="task-reminder" type="datetime-local" class="bg-gray-800 rounded-xl px-5 py-4 text-gray-400"/>
+        <button id="add-task-btn" class="bg-green-600 hover:bg-green-500 py-4 rounded-xl font-bold text-lg shadow-lg">Add Task</button>
+      </div>
+
+      <!-- Tasks List -->
+      <div id="tasks-list" class="mt-6 space-y-3"></div>
+    </section>
+
+    <!-- Shared Spaces -->
+    <section>
+      <div class="flex justify-between items-center mb-4">
+        <h2 class="text-2xl font-bold">Shared Spaces</h2>
+        <button id="new-space-btn" class="text-green-500 text-3xl">+</button>
+      </div>
+
+      <div id="spaces-list" class="grid grid-cols-2 gap-4"></div>
+    </section>
+  </div>
+
+  <!-- Space View (Hidden until opened) -->
+  <div id="space-view" class="hidden pt-16 pb-24 px-4 max-w-2xl mx-auto">
+    <div class="flex justify-between items-center mb-6">
+      <button id="back-to-personal" class="text-green-500 text-2xl">&larr; Back</button>
+      <h2 id="space-name-header" class="text-2xl font-bold"></h2>
+    </div>
+
+    <!-- Members List -->
+    <section class="mb-10">
+      <h3 class="text-xl font-bold mb-4">Members</h3>
+      <div id="members-list" class="space-y-3"></div>
+    </section>
+
+    <!-- Invite Section (Visible only for editors) -->
+    <section id="invite-section" class="mb-10 hidden">
+      <h3 class="text-xl font-bold mb-4">Invite</h3>
+      <div class="flex flex-col gap-3">
+        <input id="invite-email" type="email" placeholder="Email to invite..." class="bg-gray-800 rounded-xl px-5 py-4 focus:outline-none focus:ring-2 focus:ring-green-500"/>
+        <select id="invite-role" class="bg-gray-800 rounded-xl px-5 py-4 text-gray-100">
+          <option value="viewer">Viewer</option>
+          <option value="editor">Editor</option>
+        </select>
+        <button id="invite-btn" class="bg-blue-600 hover:bg-blue-500 py-4 rounded-xl font-bold text-lg shadow-lg">Invite</button>
+      </div>
+    </section>
+
+    <!-- Space Notes -->
+    <section class="mb-10">
+      <h3 class="text-xl font-bold mb-4">Notes</h3>
+      <div id="space-note-input-section" class="flex gap-2 mb-6 hidden">
+        <input id="space-note-input" type="text" placeholder="Add note..." class="flex-1 bg-gray-800 rounded-xl px-5 py-4 focus:outline-none focus:ring-2 focus:ring-green-500"/>
+        <button id="add-space-note-btn" class="bg-green-600 hover:bg-green-500 text-white rounded-xl w-14 h-14 flex items-center justify-center text-2xl shadow-lg">+</button>
+      </div>
+      <div id="space-notes-list" class="space-y-3"></div>
+    </section>
+
+    <!-- Space Tasks -->
+    <section>
+      <h3 class="text-xl font-bold mb-4">Tasks</h3>
+      <div id="space-task-input-section" class="flex flex-col gap-3 mb-6 hidden">
+        <input id="space-task-input" type="text" placeholder="New task..." class="bg-gray-800 rounded-xl px-5 py-4 focus:outline-none focus:ring-2 focus:ring-green-500"/>
+        <input id="space-task-reminder" type="datetime-local" class="bg-gray-800 rounded-xl px-5 py-4 text-gray-400"/>
+        <button id="add-space-task-btn" class="bg-green-600 hover:bg-green-500 py-4 rounded-xl font-bold text-lg shadow-lg">Add Task</button>
+      </div>
+      <div id="space-tasks-list" class="mt-6 space-y-3"></div>
+    </section>
+  </div>
+
+  <!-- Bottom Nav (Mobile only) -->
+  <div class="fixed bottom-0 left-0 right-0 bg-gray-800 border-t border-gray-700 px-6 py-3 hidden md:hidden">
+    <div class="flex justify-around text-2xl">
+      <button class="text-green-500">Notes</button>
+      <button class="text-gray-500">Spaces</button>
+    </div>
+  </div>
+
+  <script>
+    // REPLACE THIS WITH YOUR OWN FIREBASE CONFIG
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT.firebaseapp.com",
+      projectId: "YOUR_PROJECT",
+      storageBucket: "YOUR_PROJECT.appspot.com",
+      messagingSenderId: "123456789",
+      appId: "1:123456789:web:abcdef123456"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.firestore();
+
+    let uid = null;
+    let currentSpaceId = null;
+    let currentRole = null;
+    let unsubSpaceNotes = null;
+    let unsubSpaceTasks = null;
+    let unsubMembers = null;
+
+    // Auth
+    document.getElementById('google-login').onclick = () => {
+      auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
+    };
+
+    document.getElementById('logout-btn').onclick = () => auth.signOut();
+
+    auth.onAuthStateChanged(user => {
+      if (user) {
+        uid = user.uid;
+        document.getElementById('login-screen').classList.add('hidden');
+        document.getElementById('personal-view').classList.remove('hidden');
+        document.getElementById('logout-btn').classList.remove('hidden');
+        db.collection('users').doc(uid).set({ email: user.email }, { merge: true });
+        loadPersonal();
+        requestNotificationPermission();
+      } else {
+        uid = null;
+        document.getElementById('login-screen').classList.remove('hidden');
+        document.getElementById('personal-view').classList.add('hidden');
+        document.getElementById('space-view').classList.add('hidden');
+        document.getElementById('logout-btn').classList.add('hidden');
+      }
+    });
+
+    // Personal Notes Add
+    document.getElementById('add-note-btn').onclick = () => {
+      const input = document.getElementById('note-input');
+      if (input.value.trim()) {
+        db.collection(`users/${uid}/notes`).add({
+          text: input.value.trim(),
+          createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        input.value = '';
+      }
+    };
+
+    // Personal Tasks Add
+    document.getElementById('add-task-btn').onclick = () => {
+      const text = document.getElementById('task-input').value.trim();
+      const reminder = document.getElementById('task-reminder').value;
+      if (text) {
+        db.collection(`users/${uid}/tasks`).add({
+          text, reminder: reminder || null,
+          done: false,
+          createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        document.getElementById('task-input').value = '';
+        document.getElementById('task-reminder').value = '';
+      }
+    };
+
+    // Load Personal
+    function loadPersonal() {
+      loadNotes('personal');
+      loadTasks('personal');
+      loadSpaces();
+    }
+
+    // Generic Load Notes (personal or space)
+    function loadNotes(type, spaceId = null) {
+      const container = type === 'personal' ? document.getElementById('notes-list') : document.getElementById('space-notes-list');
+      const col = type === 'personal' ? `users/${uid}/notes` : `spaces/${spaceId}/notes`;
+      const unsub = db.collection(col)
+        .orderBy('createdAt', 'desc')
+        .onSnapshot(snap => {
+          container.innerHTML = '';
+          snap.forEach(doc => {
+            const div = document.createElement('div');
+            div.className = 'bg-gray-800 rounded-xl px-5 py-4 swipe-delete relative overflow-hidden';
+            div.innerHTML = `
+              <div>${doc.data().text}</div>
+              <div class="delete-btn">DELETE</div>
+            `;
+            if (type === 'personal' || currentRole === 'editor') {
+              div.querySelector('.delete-btn').onclick = () => doc.ref.delete();
+              let startX;
+              div.addEventListener('touchstart', e => startX = e.touches[0].clientX);
+              div.addEventListener('touchmove', e => {
+                const diff = startX - e.touches[0].clientX;
+                if (diff > 50) div.classList.add('swiping');
+              });
+              div.addEventListener('touchend', () => {
+                if (div.classList.contains('swiping')) doc.ref.delete();
+                div.classList.remove('swiping');
+              });
+            } else {
+              div.querySelector('.delete-btn').remove(); // No delete for viewers
+            }
+            container.appendChild(div);
+          });
+        });
+      if (type === 'space') unsubSpaceNotes = unsub;
+    }
+
+    // Generic Load Tasks
+    function loadTasks(type, spaceId = null) {
+      const container = type === 'personal' ? document.getElementById('tasks-list') : document.getElementById('space-tasks-list');
+      const col = type === 'personal' ? `users/${uid}/tasks` : `spaces/${spaceId}/tasks`;
+      const unsub = db.collection(col)
+        .orderBy('createdAt', 'desc')
+        .onSnapshot(snap => {
+          container.innerHTML = '';
+          snap.forEach(doc => {
+            const data = doc.data();
+            const div = document.createElement('div');
+            div.className = `bg-gray-800 rounded-xl p-5 ${data.done ? 'opacity-60' : ''}`;
+            div.innerHTML = `
+              <div class="flex justify-between items-start">
+                <div class="flex-1">
+                  <div class="font-medium">${data.text}</div>
+                  ${data.reminder ? `<div class="text-sm text-yellow-400 mt-1">Due ${new Date(data.reminder).toLocaleString()}</div>` : ''}
+                </div>
+                <input type="checkbox" ${data.done ? 'checked' : ''} class="w-6 h-6 text-green-500 rounded focus:ring-green-500"/>
+              </div>
+            `;
+            if (type === 'personal' || currentRole === 'editor') {
+              div.querySelector('input').onclick = (e) => doc.ref.update({ done: e.target.checked });
+            } else {
+              div.querySelector('input').disabled = true;
+            }
+            container.appendChild(div);
+            // Reminder check
+            if (data.reminder && !data.done) {
+              const due = new Date(data.reminder).getTime();
+              const now = Date.now();
+              if (due <= now) {
+                new Notification(`${type.charAt(0).toUpperCase() + type.slice(1)} Task Due!`, { body: data.text });
+              }
+            }
+          });
+        });
+      if (type === 'space') unsubSpaceTasks = unsub;
+    }
+
+    // Create New Space
+    document.getElementById('new-space-btn').onclick = () => {
+      const name = prompt("Space name?");
+      if (name) {
+        db.collection('spaces').add({
+          name,
+          owner: uid,
+          members: { [uid]: 'editor' }
+        });
+      }
+    };
+
+    // Load Spaces List
+    function loadSpaces() {
+      const container = document.getElementById('spaces-list');
+      db.collection('spaces')
+        .where(`members.${uid}`, '!=', null)
+        .onSnapshot(snap => {
+          container.innerHTML = '';
+          snap.forEach(doc => {
+            const data = doc.data();
+            const card = document.createElement('div');
+            card.className = 'bg-gray-800 rounded-2xl p-6 text-center cursor-pointer hover:bg-gray-700 transition';
+            card.innerHTML = `
+              <div class="text-4xl mb-3">📁</div>
+              <div class="font-bold">${data.name}</div>
+              <div class="text-sm text-gray-400">${Object.keys(data.members || {}).length} members</div>
+            `;
+            card.onclick = () => openSpace(doc.id, data.name, data.members[uid], data.members);
+            container.appendChild(card);
+          });
+        });
+    }
+
+    // Open Space View
+    function openSpace(spaceId, name, role, members) {
+      currentSpaceId = spaceId;
+      currentRole = role;
+      document.getElementById('space-name-header').textContent = name;
+      document.getElementById('personal-view').classList.add('hidden');
+      document.getElementById('space-view').classList.remove('hidden');
+
+      // Show/hide editor features
+      const isEditor = role === 'editor';
+      document.getElementById('invite-section').classList.toggle('hidden', !isEditor);
+      document.getElementById('space-note-input-section').classList.toggle('hidden', !isEditor);
+      document.getElementById('space-task-input-section').classList.toggle('hidden', !isEditor);
+
+      loadMembers(members);
+      loadNotes('space', spaceId);
+      loadTasks('space', spaceId);
+    }
+
+    // Load Members (simple list, fetch emails)
+    function loadMembers(members) {
+      const container = document.getElementById('members-list');
+      container.innerHTML = '';
+      unsubMembers = db.collection('users').onSnapshot(snap => { // Listen for email changes
+        Object.entries(members).forEach(([memberUid, role]) => {
+          const userDoc = snap.docs.find(d => d.id === memberUid);
+          const email = userDoc ? userDoc.data().email : 'Unknown';
+          const div = document.createElement('div');
+          div.className = 'bg-gray-800 rounded-xl px-5 py-4 flex justify-between';
+          div.innerHTML = `
+            <div>${email}</div>
+            <div class="text-gray-400">${role}</div>
+          `;
+          container.appendChild(div);
+        });
+      });
+    }
+
+    // Back to Personal
+    document.getElementById('back-to-personal').onclick = () => {
+      document.getElementById('space-view').classList.add('hidden');
+      document.getElementById('personal-view').classList.remove('hidden');
+      if (unsubSpaceNotes) unsubSpaceNotes();
+      if (unsubSpaceTasks) unsubSpaceTasks();
+      if (unsubMembers) unsubMembers();
+      currentSpaceId = null;
+      currentRole = null;
+    };
+
+    // Invite User
+    document.getElementById('invite-btn').onclick = async () => {
+      const email = document.getElementById('invite-email').value.trim();
+      const role = document.getElementById('invite-role').value;
+      if (email && currentSpaceId) {
+        const usersSnap = await db.collection('users').where('email', '==', email).get();
+        if (!usersSnap.empty) {
+          const invitedUid = usersSnap.docs[0].id;
+          db.collection('spaces').doc(currentSpaceId).update({
+            [`members.${invitedUid}`]: role
+          });
+          document.getElementById('invite-email').value = '';
+        } else {
+          alert('User not found. They need to log in first.');
+        }
+      }
+    };
+
+    // Add Space Note
+    document.getElementById('add-space-note-btn').onclick = () => {
+      const input = document.getElementById('space-note-input');
+      if (input.value.trim() && currentSpaceId) {
+        db.collection(`spaces/${currentSpaceId}/notes`).add({
+          text: input.value.trim(),
+          createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        input.value = '';
+      }
+    };
+
+    // Add Space Task
+    document.getElementById('add-space-task-btn').onclick = () => {
+      const text = document.getElementById('space-task-input').value.trim();
+      const reminder = document.getElementById('space-task-reminder').value;
+      if (text && currentSpaceId) {
+        db.collection(`spaces/${currentSpaceId}/tasks`).add({
+          text, reminder: reminder || null,
+          done: false,
+          createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        document.getElementById('space-task-input').value = '';
+        document.getElementById('space-task-reminder').value = '';
+      }
+    };
+
+    function requestNotificationPermission() {
+      if ('Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission();
+      }
+    }
+  </script>
+</body>
+</html>
