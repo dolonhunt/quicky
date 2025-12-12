@@ -1,0 +1,4 @@
+[build]
+  publish = "Quicky Tasker"
+  command = "echo 'No build step (static site)'"
+
